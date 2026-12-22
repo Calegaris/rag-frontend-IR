@@ -41,6 +41,10 @@ export const Navbar: React.FC<NavbarProps> = ({
   const {
     activeProject,
     setActiveProject,
+    activeKnowledgeBaseId,
+    activeKnowledgeBase,
+    setActiveKnowledgeBaseId,
+    knowledgeBases,
     enableSemantic,
     setEnableSemantic,
     isDarkMode,
@@ -52,6 +56,9 @@ export const Navbar: React.FC<NavbarProps> = ({
     triggerClearBlankProject,
   } = useProject();
 
+  const [isKbModalOpen, setIsKbModalOpen] = useState(false);
+  const [newKbName, setNewKbName] = useState('');
+  const [kbActionError, setKbActionError] = useState<string | null>(null);
   const [isProjectModalOpen, setIsProjectModalOpen] = useState(false);
   const [newProjectInput, setNewProjectInput] = useState('');
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
@@ -87,12 +94,30 @@ export const Navbar: React.FC<NavbarProps> = ({
     setIsProjectModalOpen(false);
   };
 
+  const handleCreateOrSwitchKb = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newKbName.trim()) return;
+    setKbActionError(null);
+    try {
+      const created = await apiClient.createCorpus({ name: newKbName.trim() });
+      setActiveKnowledgeBaseId(created.id);
+      await refreshProjects(created.id);
+      setNewKbName('');
+      setIsKbModalOpen(false);
+    } catch (err) {
+      setKbActionError(
+        err instanceof Error ? err.message : 'No se pudo crear la base documental.',
+      );
+    }
+  };
+
   const handleReindexCorpus = async () => {
     setReindexingCorpus(true);
     setReindexSuccess(null);
     try {
       const res = await apiClient.ingestCorpus({
         projectName: JUZGADO_CASE_STUDY_PRESET.projectName,
+        knowledgeBaseId: activeKnowledgeBaseId || undefined,
       });
       await refreshProjects();
       setReindexSuccess(
@@ -173,33 +198,142 @@ export const Navbar: React.FC<NavbarProps> = ({
                 }`}
               >
                 <BookOpen className="w-3.5 h-3.5 text-cyan-400" />
-                <span>Glosario LEL</span>
+                <span>Bases y LEL</span>
               </button>
             </nav>
           )}
         </div>
 
-        {/* Right: Active Project Chip + Cargar Demo Juzgado + Dark Mode + Gear Settings */}
+        {/* Right: Active KB + Active Project LEL + Demo + Dark Mode + Settings */}
         <div className="flex items-center gap-2 relative shrink-0">
-          {/* 1. Proyecto Activo Chip */}
+          {/* 1. Base Documental (Corpus) Chip */}
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => {
+                setIsKbModalOpen((prev) => !prev);
+                setIsProjectModalOpen(false);
+                setIsSettingsOpen(false);
+                setKbActionError(null);
+              }}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full bg-slate-800 hover:bg-slate-700/90 border border-slate-700 text-xs text-slate-200 transition-colors"
+              title="Cambiar o crear Base Documental (Metodología, Papers, Normas)"
+            >
+              <Database className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+              <span className="text-slate-400 hidden xl:inline">Base:</span>
+              <span className="font-semibold text-white max-w-[110px] sm:max-w-[150px] truncate">
+                {activeKnowledgeBase?.name || 'Corpus Base'}
+              </span>
+              <ChevronDown className="w-3 h-3 text-slate-400" />
+            </button>
+
+            {isKbModalOpen && (
+              <div className="absolute right-0 top-11 w-80 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 border border-slate-200 dark:border-slate-700 rounded-2xl shadow-xl p-4 z-50 space-y-3">
+                <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-2.5">
+                  <div>
+                    <span className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 block">
+                      Base Documental
+                    </span>
+                    <span className="text-[11px] text-slate-400">
+                      Reglas, papers y normas combinables con cualquier LEL
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setIsKbModalOpen(false)}
+                    className="text-slate-400 hover:text-slate-700 dark:hover:text-white"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+
+                <form onSubmit={handleCreateOrSwitchKb} className="flex gap-1.5">
+                  <input
+                    type="text"
+                    value={newKbName}
+                    onChange={(e) => setNewKbName(e.target.value)}
+                    placeholder="Nueva base (ej: Papers 2026)..."
+                    className="flex-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5 text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-cyan-500"
+                  />
+                  <button
+                    type="submit"
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-cyan-600 hover:bg-cyan-700 text-white text-xs font-semibold"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Crear</span>
+                  </button>
+                </form>
+
+                {kbActionError && (
+                  <p className="text-[11px] text-rose-600 font-medium">
+                    {kbActionError}
+                  </p>
+                )}
+
+                <div className="space-y-1 max-h-48 overflow-y-auto pr-0.5">
+                  {knowledgeBases.length === 0 ? (
+                    <p className="text-[11px] text-slate-400 px-1 py-2">
+                      Conectá la base de datos para listar tus bases documentales.
+                    </p>
+                  ) : (
+                    knowledgeBases.map((kb) => {
+                      const isCurrent = kb.id === activeKnowledgeBase?.id;
+                      return (
+                        <button
+                          key={kb.id}
+                          type="button"
+                          onClick={() => {
+                            setActiveKnowledgeBaseId(kb.id);
+                            setIsKbModalOpen(false);
+                          }}
+                          className={`w-full text-left px-3 py-2 rounded-xl text-xs flex items-center justify-between transition-colors ${
+                            isCurrent
+                              ? 'bg-cyan-50 dark:bg-cyan-950/60 text-cyan-950 dark:text-cyan-200 font-semibold border border-cyan-200 dark:border-cyan-800'
+                              : 'hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300'
+                          }`}
+                        >
+                          <span className="truncate pr-2">{kb.name}</span>
+                          <span className="text-[10px] font-mono text-slate-400 shrink-0">
+                            {kb.documentsCount} doc · {kb.embeddingsCount} v
+                          </span>
+                        </button>
+                      );
+                    })
+                  )}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsKbModalOpen(false);
+                    onNavigate('lel');
+                  }}
+                  className="w-full text-center py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-[11px] font-semibold text-slate-700 dark:text-slate-200 transition-colors"
+                >
+                  Administrar y subir archivos (.pdf, .docx, .md, .txt) →
+                </button>
+              </div>
+            )}
+          </div>
+
+          {/* 2. Proyecto LEL Chip */}
           <div className="relative">
             <button
               type="button"
               onClick={() => {
                 setIsProjectModalOpen((prev) => !prev);
+                setIsKbModalOpen(false);
                 setIsSettingsOpen(false);
               }}
-              className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-slate-800 hover:bg-slate-700/90 border border-slate-700 text-xs text-slate-200 transition-colors"
-              title="Cambiar o crear Proyecto Activo"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full bg-slate-800 hover:bg-slate-700/90 border border-slate-700 text-xs text-slate-200 transition-colors"
+              title="Cambiar o crear Proyecto LEL (caso de estudio)"
             >
               <FolderKanban className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
-              <span className="text-slate-400 hidden sm:inline">
-                Proyecto Activo:
-              </span>
-              <span className="font-semibold text-white max-w-[140px] sm:max-w-[180px] truncate">
+              <span className="text-slate-400 hidden xl:inline">LEL:</span>
+              <span className="font-semibold text-white max-w-[110px] sm:max-w-[150px] truncate">
                 {activeProject}
               </span>
-              <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
+              <ChevronDown className="w-3 h-3 text-slate-400" />
             </button>
 
             {/* Project Switcher Popover */}
@@ -326,6 +460,7 @@ export const Navbar: React.FC<NavbarProps> = ({
               type="button"
               onClick={() => {
                 setIsSettingsOpen((prev) => !prev);
+                setIsKbModalOpen(false);
                 setIsProjectModalOpen(false);
               }}
               className="p-2 rounded-full bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white border border-slate-700 transition-colors relative"
@@ -480,8 +615,8 @@ export const Navbar: React.FC<NavbarProps> = ({
                       >
                         <option value="">Servidor (.env)</option>
                         <option value="gemini">Google Gemini</option>
-                        <option value="openai">OpenAI</option>
-                        <option value="claude">Anthropic Claude</option>
+                        <option value="openai" disabled>OpenAI (Próximamente)</option>
+                        <option value="claude" disabled>Anthropic Claude (Próximamente)</option>
                       </select>
                     </div>
 
@@ -495,7 +630,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                         onChange={(e) =>
                           setConfig({ ...config, model: e.target.value })
                         }
-                        placeholder="gemini-2.5-flash"
+                        placeholder="gemini-3.6-flash"
                         className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5 text-xs font-mono text-slate-800 dark:text-slate-100 focus:outline-none focus:border-indigo-600"
                       />
                     </div>

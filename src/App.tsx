@@ -7,8 +7,13 @@ import {
   ArrowRight,
   FlaskConical,
   Sparkles,
+  AlertTriangle,
+  Database,
+  CheckCircle2,
+  RefreshCw,
 } from 'lucide-react';
 import { Navbar, ScreenMode } from './components/Navbar';
+import { RagChatSection } from './components/RagChatSection';
 import { AuditBenchmarkView, AuditPrefill } from './views/AuditBenchmarkView';
 import { ElicitationWizardView } from './views/ElicitationWizardView';
 import { RagVectorView } from './views/RagVectorView';
@@ -17,7 +22,19 @@ import { ProjectProvider, useProject } from './context/ProjectContext';
 import { JUZGADO_CASE_STUDY_PRESET } from './services/presets';
 
 const MainWorkspace: React.FC = () => {
-  const { activeProject, triggerLoadJuzgadoDemo } = useProject();
+  const {
+    activeProject,
+    activeKnowledgeBase,
+    dbConnected,
+    knownProjects,
+    refreshProjects,
+    triggerLoadJuzgadoDemo,
+  } = useProject();
+  const activeProjectStats = knownProjects.find(
+    (p) => p.projectName === activeProject,
+  );
+  const hasBaseDocs = (activeKnowledgeBase?.embeddingsCount ?? 0) > 0;
+  const hasLelSymbols = (activeProjectStats?.symbolsCount ?? 0) > 0;
   const [screen, setScreen] = useState<ScreenMode>('landing');
   const [auditPrefill, setAuditPrefill] = useState<AuditPrefill | null>(null);
   const [isDraggingDoor1, setIsDraggingDoor1] = useState(false);
@@ -96,6 +113,67 @@ const MainWorkspace: React.FC = () => {
                 Seleccione una de las tres herramientas principales o ejecute la demostración precargada del Caso de Estudio Juzgado.
               </p>
             </div>
+
+            {/* Guided Readiness Strip */}
+            {dbConnected === false ? (
+              <div className="rounded-2xl border border-rose-200 bg-rose-50 px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-rose-800">
+                <div className="flex items-start gap-2.5">
+                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                  <div>
+                    <p className="font-bold">Base de datos vectorial desconectada</p>
+                    <p className="opacity-90">
+                      Verificá que Docker Desktop (contenedor <code className="font-mono">rag_escenarios_postgres</code>) y el backend (<code className="font-mono">localhost:3000</code>) estén activos.
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void refreshProjects()}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white border border-rose-200 text-rose-800 font-semibold hover:bg-rose-100 shrink-0"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  <span>Reintentar</span>
+                </button>
+              </div>
+            ) : (
+              dbConnected === true &&
+              (!hasBaseDocs || !hasLelSymbols) && (
+                <div className="rounded-2xl border border-amber-200 bg-amber-50/70 px-5 py-3.5 flex flex-col md:flex-row md:items-center justify-between gap-3 text-xs text-amber-900">
+                  <div className="flex flex-wrap items-center gap-3">
+                    <span className="font-bold flex items-center gap-1.5">
+                      <Database className="w-4 h-4 text-amber-600" />
+                      Primeros pasos para investigar:
+                    </span>
+                    <span className="inline-flex items-center gap-1">
+                      {hasBaseDocs ? (
+                        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                      ) : (
+                        <AlertTriangle className="w-3.5 h-3.5 text-amber-600" />
+                      )}
+                      Base &ldquo;{activeKnowledgeBase?.name || 'Corpus Base'}&rdquo;:{' '}
+                      <strong>{activeKnowledgeBase?.embeddingsCount ?? 0} vectores</strong>
+                    </span>
+                    <span className="inline-flex items-center gap-1">
+                      {hasLelSymbols ? (
+                        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                      ) : (
+                        <AlertTriangle className="w-3.5 h-3.5 text-amber-600" />
+                      )}
+                      LEL &ldquo;{activeProject}&rdquo;:{' '}
+                      <strong>{activeProjectStats?.symbolsCount ?? 0} símbolos</strong>
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setScreen('lel')}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-semibold shrink-0"
+                  >
+                    <span>Subir archivos (.pdf / .docx / .md)</span>
+                    <ArrowRight className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              )
+            )}
 
             {/* 3 Primary Doors Grid */}
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
@@ -238,10 +316,10 @@ const MainWorkspace: React.FC = () => {
 
                   <div>
                     <h2 className="text-base font-bold text-slate-900">
-                      3. Explorador de Glosario LEL
+                      3. Bases Documentales y LEL
                     </h2>
                     <p className="text-xs text-slate-500 mt-1 leading-relaxed">
-                      Consulte el catálogo de símbolos del Léxico Extendido del Lenguaje (Sujetos, Objetos, Verbos y Estados) o indexe un nuevo glosario.
+                      Subí nueva documentación (<code className="font-mono">.pdf</code>, <code className="font-mono">.docx</code>, <code className="font-mono">.md</code>, <code className="font-mono">.txt</code>) en bases separadas y combinalas con cualquier Proyecto LEL.
                     </p>
                   </div>
 
@@ -267,12 +345,15 @@ const MainWorkspace: React.FC = () => {
                     onClick={() => setScreen('lel')}
                     className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold shadow-sm transition-colors"
                   >
-                    <span>Explorar Catálogo LEL</span>
+                    <span>Administrar Bases y LEL</span>
                     <ArrowRight className="w-3.5 h-3.5" />
                   </button>
                 </div>
               </div>
             </div>
+
+            {/* 4. Consultor RAG con Fuentes */}
+            <RagChatSection />
           </div>
         )}
 

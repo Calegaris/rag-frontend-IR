@@ -1,19 +1,29 @@
 import {
   BenchmarkRequest,
   BenchmarkSuiteReport,
+  DocumentScopeType,
+  ExperimentRunSummary,
   ExtractScenariosRequest,
   ExtractScenariosResponse,
   IngestCorpusRequest,
   IngestCorpusResponse,
   IngestLelRequest,
   IngestLelResponse,
+  IngestTextDocumentRequest,
+  KnowledgeBaseItem,
   LlmRuntimeConfig,
+  RagChatRequest,
+  RagChatResponse,
+  RagDocumentDetail,
+  RagDocumentSummary,
   RagSearchRequest,
   RagSearchResponse,
   RagStatsResponse,
   ScenarioStructure,
   StructureScenarioRequest,
   StructureScenarioResponse,
+  UploadedDocumentItemResult,
+  UploadDocumentsResponse,
   ValidateScenarioRequest,
   ValidationLogRecord,
   ValidationReport,
@@ -132,9 +142,166 @@ export const apiClient = {
     });
   },
 
-  getRagStats(): Promise<RagStatsResponse> {
-    return request<RagStatsResponse>('/rag/stats', {
+  listExperiments(limit = 30): Promise<ExperimentRunSummary[]> {
+    return request<ExperimentRunSummary[]>(`/scenarios/experiments?limit=${limit}`, {
       method: 'GET',
+    });
+  },
+
+  getExperiment(id: string): Promise<ExperimentRunSummary & { resultsJson: BenchmarkSuiteReport }> {
+    return request<ExperimentRunSummary & { resultsJson: BenchmarkSuiteReport }>(
+      `/scenarios/experiments/${encodeURIComponent(id)}`,
+      { method: 'GET' },
+    );
+  },
+
+  deleteExperiment(id: string): Promise<{ deletedId: string }> {
+    return request<{ deletedId: string }>(
+      `/scenarios/experiments/${encodeURIComponent(id)}`,
+      { method: 'DELETE' },
+    );
+  },
+
+  getExperimentExportUrl(
+    id: string,
+    format: 'json' | 'csv-scenarios' | 'csv-defects',
+  ): string {
+    return `${BASE_URL}/scenarios/experiments/${encodeURIComponent(id)}/export?format=${format}`;
+  },
+
+  getRagStats(knowledgeBaseId?: string): Promise<RagStatsResponse> {
+    const query = knowledgeBaseId
+      ? `?knowledgeBaseId=${encodeURIComponent(knowledgeBaseId)}`
+      : '';
+    return request<RagStatsResponse>(`/rag/stats${query}`, {
+      method: 'GET',
+    });
+  },
+
+  listCorpora(): Promise<KnowledgeBaseItem[]> {
+    return request<KnowledgeBaseItem[]>('/rag/corpora', { method: 'GET' });
+  },
+
+  createCorpus(payload: {
+    name: string;
+    description?: string;
+  }): Promise<KnowledgeBaseItem> {
+    return request<KnowledgeBaseItem>('/rag/corpora', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  updateCorpus(
+    id: string,
+    payload: { name?: string; description?: string },
+  ): Promise<KnowledgeBaseItem> {
+    return request<KnowledgeBaseItem>(`/rag/corpora/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  deleteCorpus(id: string): Promise<{ deletedId: string; name: string }> {
+    return request<{ deletedId: string; name: string }>(
+      `/rag/corpora/${encodeURIComponent(id)}`,
+      { method: 'DELETE' },
+    );
+  },
+
+  listDocuments(params?: {
+    knowledgeBaseId?: string;
+    scope?: string;
+    projectName?: string;
+  }): Promise<RagDocumentSummary[]> {
+    const search = new URLSearchParams();
+    if (params?.knowledgeBaseId) {
+      search.set('knowledgeBaseId', params.knowledgeBaseId);
+    }
+    if (params?.scope) {
+      search.set('scope', params.scope);
+    }
+    if (params?.projectName) {
+      search.set('projectName', params.projectName);
+    }
+    const qs = search.toString();
+    return request<RagDocumentSummary[]>(`/rag/documents${qs ? `?${qs}` : ''}`, {
+      method: 'GET',
+    });
+  },
+
+  getDocumentDetail(id: string): Promise<RagDocumentDetail> {
+    return request<RagDocumentDetail>(
+      `/rag/documents/${encodeURIComponent(id)}`,
+      { method: 'GET' },
+    );
+  },
+
+  deleteDocument(id: string): Promise<{ deletedId: string; title: string }> {
+    return request<{ deletedId: string; title: string }>(
+      `/rag/documents/${encodeURIComponent(id)}`,
+      { method: 'DELETE' },
+    );
+  },
+
+  async uploadDocuments(params: {
+    files: File[];
+    scope: DocumentScopeType;
+    knowledgeBaseId?: string;
+    projectName?: string;
+    title?: string;
+  }): Promise<UploadDocumentsResponse> {
+    const formData = new FormData();
+    for (const file of params.files) {
+      formData.append('files', file);
+    }
+    formData.append('scope', params.scope);
+    if (params.knowledgeBaseId) {
+      formData.append('knowledgeBaseId', params.knowledgeBaseId);
+    }
+    if (params.projectName) {
+      formData.append('projectName', params.projectName);
+    }
+    if (params.title) {
+      formData.append('title', params.title);
+    }
+
+    const llmConfig = getStoredLlmConfig();
+    const headers: Record<string, string> = {};
+    if (llmConfig.apiKey.trim()) headers['x-llm-api-key'] = llmConfig.apiKey.trim();
+    if (llmConfig.provider.trim()) headers['x-llm-provider'] = llmConfig.provider.trim();
+    if (llmConfig.model.trim()) headers['x-llm-model'] = llmConfig.model.trim();
+
+    const response = await fetch(`${BASE_URL}/rag/documents/upload`, {
+      method: 'POST',
+      headers,
+      body: formData,
+    });
+
+    if (!response.ok) {
+      let errorDetail = `HTTP ${response.status} (${response.statusText})`;
+      try {
+        const errBody = await response.json();
+        if (errBody?.message) {
+          errorDetail = Array.isArray(errBody.message)
+            ? errBody.message.join('; ')
+            : String(errBody.message);
+        }
+      } catch {
+        // Fallback to HTTP status text
+      }
+      throw new Error(errorDetail);
+    }
+
+    return response.json() as Promise<UploadDocumentsResponse>;
+  },
+
+  ingestTextDocument(
+    payload: IngestTextDocumentRequest,
+  ): Promise<UploadedDocumentItemResult> {
+    return request<UploadedDocumentItemResult>('/rag/documents/text', {
+      method: 'POST',
+      body: JSON.stringify(payload),
     });
   },
 
@@ -154,6 +321,13 @@ export const apiClient = {
 
   searchRag(payload: RagSearchRequest): Promise<RagSearchResponse> {
     return request<RagSearchResponse>('/rag/search', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  chatRag(payload: RagChatRequest): Promise<RagChatResponse> {
+    return request<RagChatResponse>('/rag/chat', {
       method: 'POST',
       body: JSON.stringify(payload),
     });

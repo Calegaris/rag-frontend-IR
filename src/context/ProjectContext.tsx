@@ -10,9 +10,14 @@ import {
   DEFAULT_BLANK_PROJECT_NAME,
   JUZGADO_DEMO_PROJECT_NAME,
 } from '../services/presets';
-import { IndexedLelProjectStat, RagStatsResponse } from '../types/api';
+import {
+  IndexedLelProjectStat,
+  KnowledgeBaseItem,
+  RagStatsResponse,
+} from '../types/api';
 
 const ACTIVE_PROJECT_STORAGE_KEY = 'rag_active_project';
+const ACTIVE_KB_STORAGE_KEY = 'rag_active_knowledge_base_id';
 const LOCAL_PROJECTS_STORAGE_KEY = 'rag_known_local_projects';
 const ENABLE_SEMANTIC_STORAGE_KEY = 'rag_enable_semantic';
 const DARK_MODE_STORAGE_KEY = 'reqstudio_dark_mode';
@@ -22,6 +27,10 @@ export type DemoActionType = 'LOAD_JUZGADO' | 'CLEAR_BLANK' | null;
 export interface ProjectContextValue {
   activeProject: string;
   setActiveProject: (name: string) => void;
+  activeKnowledgeBaseId: string;
+  activeKnowledgeBase: KnowledgeBaseItem | null;
+  setActiveKnowledgeBaseId: (id: string) => void;
+  knowledgeBases: KnowledgeBaseItem[];
   enableSemantic: boolean;
   setEnableSemantic: (enabled: boolean) => void;
   isDarkMode: boolean;
@@ -29,7 +38,7 @@ export interface ProjectContextValue {
   ragStats: RagStatsResponse | null;
   dbConnected: boolean | null;
   knownProjects: IndexedLelProjectStat[];
-  refreshProjects: () => Promise<void>;
+  refreshProjects: (kbIdOverride?: string) => Promise<void>;
   demoActionCounter: number;
   lastDemoAction: DemoActionType;
   triggerLoadJuzgadoDemo: () => void;
@@ -72,6 +81,18 @@ export const ProjectProvider: React.FC<{ children: React.ReactNode }> = ({
       return DEFAULT_BLANK_PROJECT_NAME;
     }
   });
+
+  const [activeKnowledgeBaseId, setActiveKnowledgeBaseIdState] = useState<string>(
+    () => {
+      try {
+        return localStorage.getItem(ACTIVE_KB_STORAGE_KEY) || '';
+      } catch {
+        return '';
+      }
+    },
+  );
+
+  const [knowledgeBases, setKnowledgeBases] = useState<KnowledgeBaseItem[]>([]);
 
   const [enableSemantic, setEnableSemanticState] = useState<boolean>(() => {
     try {
@@ -125,6 +146,19 @@ export const ProjectProvider: React.FC<{ children: React.ReactNode }> = ({
     }
   }, []);
 
+  const setActiveKnowledgeBaseId = useCallback((id: string) => {
+    setActiveKnowledgeBaseIdState(id);
+    try {
+      if (id) {
+        localStorage.setItem(ACTIVE_KB_STORAGE_KEY, id);
+      } else {
+        localStorage.removeItem(ACTIVE_KB_STORAGE_KEY);
+      }
+    } catch {
+      // Ignore storage errors
+    }
+  }, []);
+
   const setEnableSemantic = useCallback((enabled: boolean) => {
     setEnableSemanticState(enabled);
     try {
@@ -134,22 +168,50 @@ export const ProjectProvider: React.FC<{ children: React.ReactNode }> = ({
     }
   }, []);
 
-  const refreshProjects = useCallback(async () => {
-    try {
-      const stats = await apiClient.getRagStats();
-      setRagStats(stats);
-      setDbConnected(true);
-      if (Array.isArray(stats.projects)) {
-        setDbProjects(stats.projects);
+  const refreshProjects = useCallback(
+    async (kbIdOverride?: string) => {
+      try {
+        const targetKbId =
+          kbIdOverride !== undefined ? kbIdOverride : activeKnowledgeBaseId;
+        const stats = await apiClient.getRagStats(targetKbId || undefined);
+        setRagStats(stats);
+        setDbConnected(true);
+        if (Array.isArray(stats.projects)) {
+          setDbProjects(stats.projects);
+        }
+        if (Array.isArray(stats.knowledgeBases)) {
+          setKnowledgeBases(stats.knowledgeBases);
+          if (stats.knowledgeBases.length > 0) {
+            const exists = stats.knowledgeBases.some(
+              (kb) => kb.id === targetKbId,
+            );
+            if (!targetKbId || !exists) {
+              const defaultKb =
+                stats.knowledgeBases.find((kb) => kb.isDefault) ||
+                stats.knowledgeBases[0];
+              setActiveKnowledgeBaseId(defaultKb.id);
+            }
+          }
+        }
+      } catch {
+        setDbConnected(false);
       }
-    } catch {
-      setDbConnected(false);
-    }
-  }, []);
+    },
+    [activeKnowledgeBaseId, setActiveKnowledgeBaseId],
+  );
 
   useEffect(() => {
     void refreshProjects();
-  }, [refreshProjects]);
+  }, [activeKnowledgeBaseId]);
+
+  const activeKnowledgeBase = React.useMemo(() => {
+    if (knowledgeBases.length === 0) return null;
+    return (
+      knowledgeBases.find((kb) => kb.id === activeKnowledgeBaseId) ||
+      knowledgeBases.find((kb) => kb.isDefault) ||
+      knowledgeBases[0]
+    );
+  }, [knowledgeBases, activeKnowledgeBaseId]);
 
   const triggerLoadJuzgadoDemo = useCallback(() => {
     setActiveProject(JUZGADO_DEMO_PROJECT_NAME);
@@ -188,6 +250,10 @@ export const ProjectProvider: React.FC<{ children: React.ReactNode }> = ({
       value={{
         activeProject,
         setActiveProject,
+        activeKnowledgeBaseId,
+        activeKnowledgeBase,
+        setActiveKnowledgeBaseId,
+        knowledgeBases,
         enableSemantic,
         setEnableSemantic,
         isDarkMode,
