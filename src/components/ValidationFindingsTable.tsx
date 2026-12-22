@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   CheckCircle2,
   BookOpen,
@@ -6,6 +6,8 @@ import {
   Wrench,
   Sparkles,
   ShieldAlert,
+  ChevronDown,
+  ChevronUp,
 } from 'lucide-react';
 import {
   DeterministicIssue,
@@ -31,7 +33,9 @@ export const ValidationFindingsTable: React.FC<ValidationFindingsTableProps> = (
   semantic,
   ragContextUsed,
 }) => {
+  const [showRagSources, setShowRagSources] = useState(false);
   const totalIssues = deterministic.length + semantic.length;
+  const ragSources = ragContextUsed?.sources || [];
 
   return (
     <div className="space-y-4">
@@ -39,30 +43,81 @@ export const ValidationFindingsTable: React.FC<ValidationFindingsTableProps> = (
       {ragContextUsed &&
         (ragContextUsed.marcoTeoricoChunks > 0 ||
           ragContextUsed.lelSymbols.length > 0) && (
-          <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl bg-white border border-slate-200/90 text-xs">
-            <div className="flex items-center gap-2 text-slate-600">
-              <BookOpen className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
-              <span>
-                Contexto RAG consultado:{' '}
-                <strong className="text-slate-900">
-                  {ragContextUsed.marcoTeoricoChunks} reglas teóricas
-                </strong>
-              </span>
+          <div className="rounded-xl bg-white border border-slate-200/90 text-xs overflow-hidden">
+            <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5">
+              <div className="flex items-center gap-2 text-slate-600">
+                <BookOpen className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
+                <span>
+                  Contexto RAG consultado:{' '}
+                  <strong className="text-slate-900">
+                    {ragContextUsed.marcoTeoricoChunks} reglas teóricas
+                  </strong>
+                </span>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                {ragContextUsed.lelSymbols.length > 0 && (
+                  <>
+                    <span className="text-slate-500 flex items-center gap-1">
+                      <Tag className="w-3 h-3 text-emerald-600" />
+                      Símbolos LEL:
+                    </span>
+                    {ragContextUsed.lelSymbols.slice(0, 8).map((sym, i) => (
+                      <span
+                        key={`${sym}-${i}`}
+                        className="px-2 py-0.5 rounded-full text-[11px] font-medium bg-emerald-50 text-emerald-800 border border-emerald-200"
+                      >
+                        {sym}
+                      </span>
+                    ))}
+                    {ragContextUsed.lelSymbols.length > 8 && (
+                      <span className="text-[11px] text-slate-400">
+                        +{ragContextUsed.lelSymbols.length - 8}
+                      </span>
+                    )}
+                  </>
+                )}
+
+                {ragSources.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setShowRagSources((prev) => !prev)}
+                    className="ml-2 inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-indigo-50 text-indigo-700 border border-indigo-200 text-[11px] font-semibold hover:bg-indigo-100"
+                  >
+                    <span>
+                      {showRagSources
+                        ? 'Ocultar evidencia'
+                        : `Ver evidencia (${ragSources.length})`}
+                    </span>
+                    {showRagSources ? (
+                      <ChevronUp className="w-3 h-3" />
+                    ) : (
+                      <ChevronDown className="w-3 h-3" />
+                    )}
+                  </button>
+                )}
+              </div>
             </div>
 
-            {ragContextUsed.lelSymbols.length > 0 && (
-              <div className="flex flex-wrap items-center gap-1.5">
-                <span className="text-slate-500 flex items-center gap-1">
-                  <Tag className="w-3 h-3 text-emerald-600" />
-                  Símbolos LEL:
-                </span>
-                {ragContextUsed.lelSymbols.map((sym, i) => (
-                  <span
-                    key={`${sym}-${i}`}
-                    className="px-2 py-0.5 rounded-full text-[11px] font-medium bg-emerald-50 text-emerald-800 border border-emerald-200"
+            {showRagSources && ragSources.length > 0 && (
+              <div className="px-3.5 pb-3 pt-2 border-t border-slate-100 bg-slate-50/70 grid grid-cols-1 md:grid-cols-2 gap-2 max-h-64 overflow-y-auto">
+                {ragSources.map((src, idx) => (
+                  <div
+                    key={`${src.chunkId}-${idx}`}
+                    className="rounded-lg border border-slate-200 bg-white p-2.5 space-y-1"
                   >
-                    {sym}
-                  </span>
+                    <div className="flex items-center justify-between gap-2 text-[10px]">
+                      <span className="font-bold text-slate-800 truncate">
+                        {src.symbolName || src.sectionHeading || src.documentTitle}
+                      </span>
+                      <span className="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 font-mono font-semibold shrink-0">
+                        {(src.similarity * 100).toFixed(1)}%
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-slate-600 line-clamp-3 leading-snug">
+                      {src.contentPreview}
+                    </p>
+                  </div>
                 ))}
               </div>
             )}

@@ -16,6 +16,11 @@ import {
   RotateCcw,
   FileText,
   FileWarning,
+  History,
+  Trash2,
+  FolderOpen,
+  FileSpreadsheet,
+  FileCode2,
 } from 'lucide-react';
 import { apiClient } from '../services/api';
 import {
@@ -26,6 +31,8 @@ import {
 import {
   BenchmarkScenarioReport,
   BenchmarkSuiteReport,
+  EvaluationMode,
+  ExperimentRunSummary,
   ValidationReport,
 } from '../types/api';
 import { ValidationFindingsTable } from '../components/ValidationFindingsTable';
@@ -45,7 +52,9 @@ interface AuditBenchmarkViewProps {
 
 function detectIsSingleScenario(raw: string): boolean {
   const trimmed = raw.trim();
-  const matches = trimmed.match(/#{2,4}\s*Escenario\s+N[º°o]?/gi);
+  const matches = trimmed.match(
+    /(?:^|\n)\s*(?:#{2,4}\s*|\*\*)?Escenario\s+N(?:[º°o]|ro\.?)?/gi,
+  );
   const count = matches ? matches.length : 0;
   return count <= 1;
 }
@@ -56,7 +65,12 @@ function convertSingleReportToSuite(
   executionTimeMs: number
 ): BenchmarkSuiteReport {
   return {
+    experimentId: report.experimentId,
     projectName,
+    knowledgeBaseId: report.executionMeta?.knowledgeBaseId ?? null,
+    knowledgeBaseName: report.executionMeta?.knowledgeBaseName ?? null,
+    evaluationMode: report.evaluationMode,
+    executionMeta: report.executionMeta,
     totalScenarios: 1,
     validScenariosCount: report.isValid ? 1 : 0,
     invalidScenariosCount: report.isValid ? 0 : 1,
@@ -93,6 +107,7 @@ export const AuditBenchmarkView: React.FC<AuditBenchmarkViewProps> = ({
   const {
     activeProject,
     setActiveProject,
+    activeKnowledgeBaseId,
     enableSemantic,
     demoActionCounter,
     lastDemoAction,
@@ -102,6 +117,12 @@ export const AuditBenchmarkView: React.FC<AuditBenchmarkViewProps> = ({
   const [rawMarkdown, setRawMarkdown] = useState('');
   const [showTextEditor, setShowTextEditor] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
+  const [evaluationMode, setEvaluationMode] = useState<EvaluationMode>(
+    enableSemantic ? 'HYBRID_RAG' : 'DETERMINISTIC_ONLY',
+  );
+  const [experimentLabel, setExperimentLabel] = useState('');
+  const [experiments, setExperiments] = useState<ExperimentRunSummary[]>([]);
+  const [loadingHistory, setLoadingHistory] = useState(false);
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -113,6 +134,22 @@ export const AuditBenchmarkView: React.FC<AuditBenchmarkViewProps> = ({
   >({});
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const loadExperimentHistory = async () => {
+    setLoadingHistory(true);
+    try {
+      const list = await apiClient.listExperiments(25);
+      setExperiments(list);
+    } catch {
+      setExperiments([]);
+    } finally {
+      setLoadingHistory(false);
+    }
+  };
+
+  useEffect(() => {
+    void loadExperimentHistory();
+  }, []);
 
   const executeAuditOnMarkdown = async (
     markdownToAudit: string,
@@ -131,8 +168,11 @@ export const AuditBenchmarkView: React.FC<AuditBenchmarkViewProps> = ({
       if (detectIsSingleScenario(cleanMd)) {
         const report = await apiClient.validateScenario({
           rawMarkdown: cleanMd,
-          enableSemantic,
+          evaluationMode,
+          enableSemantic: evaluationMode !== 'DETERMINISTIC_ONLY',
           projectName: targetProjectName,
+          knowledgeBaseId: activeKnowledgeBaseId || undefined,
+          label: experimentLabel.trim() || undefined,
         });
         const suite = convertSingleReportToSuite(
           report,
@@ -144,14 +184,18 @@ export const AuditBenchmarkView: React.FC<AuditBenchmarkViewProps> = ({
       } else {
         const res = await apiClient.runBenchmark({
           projectName: targetProjectName,
+          knowledgeBaseId: activeKnowledgeBaseId || undefined,
           rawMarkdown: cleanMd,
-          enableSemantic,
+          evaluationMode,
+          enableSemantic: evaluationMode !== 'DETERMINISTIC_ONLY',
+          label: experimentLabel.trim() || undefined,
         });
         setSuiteReport(res);
         if (res.scenarios.length > 0) {
           setExpandedScenarios({ [res.scenarios[0].scenarioNumber]: true });
         }
       }
+      void loadExperimentHistory();
     } catch (err) {
       setError(
         err instanceof Error
@@ -411,6 +455,63 @@ export const AuditBenchmarkView: React.FC<AuditBenchmarkViewProps> = ({
             </div>
           </div>
 
+          {/* Ablation Mode Selector & Optional Experiment Label */}
+          <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+            <div className="space-y-1.5">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">
+                Modo de evaluación (Estudios de Ablación)
+              </span>
+              <div className="flex flex-wrap gap-1.5">
+                {(
+                  [
+                    {
+                      id: 'HYBRID_RAG' as const,
+                      label: 'Híbrido con RAG',
+                      title: 'Reglas formales + IA + Base Documental y LEL',
+                    },
+                    {
+                      id: 'LLM_NO_RAG' as const,
+                      label: 'IA sin RAG (Control)',
+                      title: 'Reglas formales + IA sola sin consultar pgvector',
+                    },
+                    {
+                      id: 'DETERMINISTIC_ONLY' as const,
+                      label: 'Solo Reglas BNF',
+                      title: '100% determinístico, sin LLM ni embeddings',
+                    },
+                  ]
+                ).map((mode) => (
+                  <button
+                    key={mode.id}
+                    type="button"
+                    title={mode.title}
+                    onClick={() => setEvaluationMode(mode.id)}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors ${
+                      evaluationMode === mode.id
+                        ? 'bg-slate-900 text-white border-slate-900'
+                        : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
+                    }`}
+                  >
+                    {mode.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="w-full lg:w-72">
+              <label className="block text-[11px] font-semibold text-slate-500 mb-1">
+                Etiqueta de la corrida (opcional)
+              </label>
+              <input
+                type="text"
+                value={experimentLabel}
+                onChange={(e) => setExperimentLabel(e.target.value)}
+                placeholder="Ej: Ablación Juzgado v1"
+                className="w-full rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-900 focus:outline-none focus:border-indigo-600"
+              />
+            </div>
+          </div>
+
           {/* Minimalist Drag & Drop Card */}
           <div
             onDragOver={(e) => {
@@ -504,6 +605,163 @@ export const AuditBenchmarkView: React.FC<AuditBenchmarkViewProps> = ({
         </div>
       )}
 
+      {/* Saved Experiment History Panel */}
+      {!suiteReport && !loading && (
+        <div className="bg-white border border-slate-200 rounded-2xl p-6 shadow-sm space-y-4 print:hidden">
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2">
+              <History className="w-4 h-4 text-indigo-600" />
+              <div>
+                <h3 className="text-sm font-bold text-slate-900">
+                  Historial de Experimentos Guardados
+                </h3>
+                <p className="text-[11px] text-slate-500">
+                  Cada auditoría queda persistida en PostgreSQL con su modo, base documental, modelo real y exports CSV/JSON.
+                </p>
+              </div>
+            </div>
+            <span className="text-xs font-mono text-slate-400">
+              {experiments.length} corridas
+            </span>
+          </div>
+
+          {loadingHistory ? (
+            <div className="py-6 text-center text-xs text-slate-500 flex items-center justify-center gap-2">
+              <Loader2 className="w-4 h-4 animate-spin text-indigo-600" />
+              <span>Cargando historial...</span>
+            </div>
+          ) : experiments.length === 0 ? (
+            <div className="py-6 px-4 text-center rounded-xl border border-dashed border-slate-200 bg-slate-50/60 text-xs text-slate-500">
+              Todavía no hay corridas registradas. Ejecutá una auditoría o el Demo Juzgado arriba.
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead>
+                  <tr className="border-b border-slate-200 text-slate-500">
+                    <th className="py-2 pr-3 font-semibold">Corrida / Fecha</th>
+                    <th className="py-2 pr-3 font-semibold">Modo</th>
+                    <th className="py-2 pr-3 font-semibold">Base / Proyecto</th>
+                    <th className="py-2 pr-3 font-semibold">Modelo Real</th>
+                    <th className="py-2 pr-3 font-semibold">Aprob.</th>
+                    <th className="py-2 text-right font-semibold">Acciones</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-200">
+                  {experiments.map((exp) => {
+                    const rate =
+                      exp.totalScenarios > 0
+                        ? Math.round((exp.validScenariosCount / exp.totalScenarios) * 100)
+                        : 0;
+                    return (
+                      <tr key={exp.id} className="hover:bg-slate-50/70">
+                        <td className="py-2.5 pr-3">
+                          <p className="font-semibold text-slate-900">
+                            {exp.label || `${exp.runType} (${exp.totalScenarios} esc.)`}
+                          </p>
+                          <p className="text-[10px] text-slate-400">
+                            {new Date(exp.createdAt).toLocaleString('es-AR')}
+                          </p>
+                        </td>
+                        <td className="py-2.5 pr-3">
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-[10px] font-semibold border ${
+                              exp.evaluationMode === 'HYBRID_RAG'
+                                ? 'bg-indigo-50 text-indigo-700 border-indigo-200'
+                                : exp.evaluationMode === 'LLM_NO_RAG'
+                                  ? 'bg-amber-50 text-amber-800 border-amber-200'
+                                  : 'bg-slate-100 text-slate-700 border-slate-200'
+                            }`}
+                          >
+                            {exp.evaluationMode}
+                          </span>
+                        </td>
+                        <td className="py-2.5 pr-3 text-[11px]">
+                          <p className="text-slate-800 font-medium truncate max-w-[180px]">
+                            {exp.projectName}
+                          </p>
+                          <p className="text-slate-400 truncate max-w-[180px]">
+                            {exp.knowledgeBaseName || 'Base por defecto'}
+                          </p>
+                        </td>
+                        <td className="py-2.5 pr-3 font-mono text-[11px]">
+                          <span className="text-slate-800">
+                            {exp.actualModel || '—'}
+                          </span>
+                          {exp.fallbackAttempts > 0 && (
+                            <span className="ml-1.5 px-1.5 py-0.5 rounded bg-amber-50 text-amber-700 border border-amber-200 text-[9px] font-sans font-bold">
+                              FB ×{exp.fallbackAttempts}
+                            </span>
+                          )}
+                        </td>
+                        <td className="py-2.5 pr-3 font-mono font-bold text-slate-900">
+                          {rate}% ({exp.validScenariosCount}/{exp.totalScenarios})
+                        </td>
+                        <td className="py-2.5 text-right whitespace-nowrap">
+                          <div className="inline-flex items-center gap-1">
+                            <button
+                              type="button"
+                              title="Abrir resultado completo"
+                              onClick={async () => {
+                                try {
+                                  const full = await apiClient.getExperiment(exp.id);
+                                  const suite = {
+                                    ...full.resultsJson,
+                                    experimentId: full.id,
+                                  };
+                                  setSuiteReport(suite);
+                                  if (suite.scenarios.length > 0) {
+                                    setExpandedScenarios({
+                                      [suite.scenarios[0].scenarioNumber]: true,
+                                    });
+                                  }
+                                } catch (err) {
+                                  setError(
+                                    err instanceof Error
+                                      ? err.message
+                                      : 'No se pudo cargar el experimento.',
+                                  );
+                                }
+                              }}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 hover:bg-slate-100 text-[11px] font-semibold text-slate-700"
+                            >
+                              <FolderOpen className="w-3 h-3" />
+                              <span>Abrir</span>
+                            </button>
+                            <a
+                              href={apiClient.getExperimentExportUrl(exp.id, 'csv-scenarios')}
+                              className="px-2 py-1 rounded-lg border border-slate-200 hover:bg-slate-100 text-[10px] font-semibold text-slate-600"
+                              title="Descargar CSV de escenarios"
+                            >
+                              CSV
+                            </a>
+                            <button
+                              type="button"
+                              title="Eliminar corrida"
+                              onClick={async () => {
+                                try {
+                                  await apiClient.deleteExperiment(exp.id);
+                                  await loadExperimentHistory();
+                                } catch {
+                                  // Ignore delete errors cleanly
+                                }
+                              }}
+                              className="p-1 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Print-Only Header */}
       {suiteReport && (
         <div className="hidden print:block border-b-2 border-slate-900 pb-4 mb-6">
@@ -549,6 +807,52 @@ export const AuditBenchmarkView: React.FC<AuditBenchmarkViewProps> = ({
               </button>
             </div>
           </div>
+
+          {/* Reproducibility & Real Model Metadata Strip */}
+          {suiteReport.executionMeta && (
+            <div className="rounded-xl border border-slate-200 bg-white px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600 shadow-sm">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200 font-semibold">
+                  {suiteReport.executionMeta.evaluationMode}
+                </span>
+                <span>
+                  Base:{' '}
+                  <strong className="text-slate-900">
+                    {suiteReport.executionMeta.knowledgeBaseName ||
+                      suiteReport.knowledgeBaseName ||
+                      'Corpus Base'}
+                  </strong>
+                </span>
+                {suiteReport.executionMeta.actualModel && (
+                  <span>
+                    · Modelo real:{' '}
+                    <strong className="font-mono text-slate-900">
+                      {suiteReport.executionMeta.actualModel}
+                    </strong>
+                  </span>
+                )}
+                {(suiteReport.executionMeta.fallbackAttempts ?? 0) > 0 && (
+                  <span
+                    title={`Modelo solicitado: ${suiteReport.executionMeta.requestedModel}`}
+                    className="px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 font-semibold"
+                  >
+                    Fallback ×{suiteReport.executionMeta.fallbackAttempts}
+                    {suiteReport.executionMeta.requestedModel
+                      ? ` (desde ${suiteReport.executionMeta.requestedModel})`
+                      : ''}
+                  </span>
+                )}
+              </div>
+              <div className="flex items-center gap-2 font-mono text-slate-500">
+                <span>{(suiteReport.executionTimeMs / 1000).toFixed(2)}s</span>
+                {suiteReport.experimentId && (
+                  <span className="text-emerald-700 font-sans font-semibold">
+                    · Guardado en BD
+                  </span>
+                )}
+              </div>
+            </div>
+          )}
 
           {/* 3 Executive Summary Cards */}
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
@@ -736,23 +1040,63 @@ export const AuditBenchmarkView: React.FC<AuditBenchmarkViewProps> = ({
                 <span>Nueva Auditoría</span>
               </button>
 
-              <div className="flex items-center gap-2.5">
+              <div className="flex flex-wrap items-center gap-2">
+                {suiteReport.experimentId && (
+                  <>
+                    <a
+                      href={apiClient.getExperimentExportUrl(
+                        suiteReport.experimentId,
+                        'csv-scenarios',
+                      )}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold transition-colors"
+                      title="Descargar métricas por escenario en CSV compatible con Excel/Python"
+                    >
+                      <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-600" />
+                      <span>CSV Escenarios</span>
+                    </a>
+
+                    <a
+                      href={apiClient.getExperimentExportUrl(
+                        suiteReport.experimentId,
+                        'csv-defects',
+                      )}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold transition-colors"
+                      title="Descargar listado completo de defectos en CSV"
+                    >
+                      <FileSpreadsheet className="w-3.5 h-3.5 text-amber-600" />
+                      <span>CSV Defectos</span>
+                    </a>
+
+                    <a
+                      href={apiClient.getExperimentExportUrl(
+                        suiteReport.experimentId,
+                        'json',
+                      )}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold transition-colors"
+                      title="Descargar experimento completo reproducible en JSON"
+                    >
+                      <FileCode2 className="w-3.5 h-3.5 text-indigo-600" />
+                      <span>JSON</span>
+                    </a>
+                  </>
+                )}
+
                 <button
                   type="button"
                   onClick={handleExportMarkdownReport}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold transition-colors shadow-sm"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold transition-colors shadow-sm"
                 >
                   <Download className="w-3.5 h-3.5" />
-                  <span>Descargar Informe (.md)</span>
+                  <span>Informe .md</span>
                 </button>
 
                 <button
                   type="button"
                   onClick={handlePrintPdf}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold transition-colors shadow-sm"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold transition-colors shadow-sm"
                 >
                   <Printer className="w-3.5 h-3.5" />
-                  <span>Imprimir / Guardar en PDF</span>
+                  <span>PDF</span>
                 </button>
               </div>
             </div>
